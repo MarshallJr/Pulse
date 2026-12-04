@@ -14,7 +14,30 @@ import java.time.LocalDate
  * Incrémenter [VERSION] quand le mapping change : les réponses brutes stockées sont alors re-converties.
  */
 object GarminMapper {
-    const val VERSION: Int = 1
+    const val VERSION: Int = 2
+
+    /**
+     * Résumés de sommeil sur une plage (`dailySleepSummariesByDate`) : une nuit par objet,
+     * avec ou sans enveloppe `dailySleepDTO`.
+     */
+    fun nightsFromSleepSummaries(root: JsonElement?): List<NightSummary> =
+        JsonLookup.objects(root, listOf("data", "dailySleepSummaries", "sleepSummaries", "dailySleepDTOList", "values", "items"))
+            .mapNotNull { night ->
+                val dto: JsonElement = JsonLookup.at(night, SLEEP_DTO) ?: night
+                val date: LocalDate = dateOf(dto as? JsonObject ?: night) ?: dateOf(night) ?: return@mapNotNull null
+                nightFromDailySleep(date, night, null, null)
+            }
+
+    /** VFC nocturne moyenne par date, depuis `/hrv-service/hrv/daily/{début}/{fin}`. */
+    fun hrvByDate(root: JsonElement?): Map<LocalDate, Double> =
+        JsonLookup.objects(root, listOf("hrvSummaries", "data", "values", "items"))
+            .mapNotNull { day ->
+                val date: LocalDate = dateOf(day) ?: return@mapNotNull null
+                val value: Double = JsonLookup.firstNumber(day, listOf(listOf("lastNightAvg")), setOf("lastNightAvg"))
+                    ?: return@mapNotNull null
+                date to value
+            }
+            .toMap()
 
     private val SLEEP_DTO: List<String> = listOf("dailySleepDTO")
 

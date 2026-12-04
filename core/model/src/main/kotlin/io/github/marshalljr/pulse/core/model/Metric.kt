@@ -46,6 +46,16 @@ enum class Metric(
     DAY_STRESS("Stress de la journée", "/100", Concern.NONE, MetricFamily.BEHAVIOURAL, 0),
     BODY_BATTERY_HIGH("Body Battery au réveil", "/100", Concern.NONE, MetricFamily.BEHAVIOURAL, 0),
     BODY_BATTERY_LOW("Body Battery au plus bas", "/100", Concern.NONE, MetricFamily.BEHAVIOURAL, 0),
+
+    // Détail de la nuit, affiché mais jamais utilisé dans le score ni les signaux.
+    SLEEP_DEEP("Sommeil profond", "min", Concern.NONE, MetricFamily.BEHAVIOURAL, 0),
+    SLEEP_LIGHT("Sommeil léger", "min", Concern.NONE, MetricFamily.BEHAVIOURAL, 0),
+    SLEEP_REM("Sommeil paradoxal", "min", Concern.NONE, MetricFamily.BEHAVIOURAL, 0),
+    SLEEP_AWAKE("Éveil", "min", Concern.NONE, MetricFamily.BEHAVIOURAL, 0),
+    SLEEP_SCORE("Score de sommeil Garmin", "/100", Concern.NONE, MetricFamily.BEHAVIOURAL, 0),
+
+    /** Heure de coucher, en minutes après 12 h la veille (23 h 04 → 664), pour rester continue autour de minuit. */
+    BEDTIME("Heure de coucher", "", Concern.NONE, MetricFamily.BEHAVIOURAL, 0),
     ;
 
     val isNightly: Boolean
@@ -55,7 +65,11 @@ enum class Metric(
         val NIGHTLY: Set<Metric> = setOf(
             RESTING_HR, SLEEP_DURATION, SLEEP_QUALITY, BODY_BATTERY_CHARGE,
             NIGHT_STRESS, NIGHT_RESPIRATION, NIGHT_SPO2, NIGHT_HRV,
+            SLEEP_DEEP, SLEEP_LIGHT, SLEEP_REM, SLEEP_AWAKE, SLEEP_SCORE, BEDTIME,
         )
+
+        /** Indicateurs dont l'absence justifie de récupérer le détail complet d'une nuit. */
+        val NIGHT_DETAIL: Set<Metric> = setOf(RESTING_HR, NIGHT_SPO2, NIGHT_RESPIRATION, NIGHT_STRESS, BODY_BATTERY_CHARGE)
 
         /** Indicateurs affichés en cartes sur l'écran Aujourd'hui, dans cet ordre. */
         val TODAY_CARDS: List<Metric> = listOf(

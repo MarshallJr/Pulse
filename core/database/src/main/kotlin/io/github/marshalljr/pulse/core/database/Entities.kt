@@ -68,3 +68,11 @@ data class SyncStateEntity(
     @androidx.room.ColumnInfo(name = "last_error") val lastError: String?,
     @androidx.room.ColumnInfo(name = "needs_reconnect") val needsReconnect: Boolean,
 )
+
+/** Dernière récupération réussie d'un endpoint pour une date : évite de retélécharger une journée stable. */
+@Entity(tableName = "fetch_log", primaryKeys = ["endpoint", "date"])
+data class FetchLogEntity(
+    val endpoint: String,
+    val date: String,
+    @androidx.room.ColumnInfo(name = "fetched_at") val fetchedAt: Long,
+)

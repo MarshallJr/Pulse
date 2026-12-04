@@ -5,6 +5,8 @@ import io.github.marshalljr.pulse.core.analytics.RecoveryScore
 import io.github.marshalljr.pulse.core.analytics.SignalDecision
 import io.github.marshalljr.pulse.core.analytics.SignalDetector
 import io.github.marshalljr.pulse.core.database.DailyMetricDao
+import io.github.marshalljr.pulse.core.database.FetchLogDao
+import io.github.marshalljr.pulse.core.database.FetchLogEntity
 import io.github.marshalljr.pulse.core.database.JournalDao
 import io.github.marshalljr.pulse.core.database.RawPayloadDao
 import io.github.marshalljr.pulse.core.database.RawPayloadEntity
@@ -14,9 +16,12 @@ import io.github.marshalljr.pulse.core.database.SignalDao
 import io.github.marshalljr.pulse.core.database.SyncStateDao
 import io.github.marshalljr.pulse.core.database.SyncStateEntity
 import io.github.marshalljr.pulse.core.datastore.SettingsStore
+import io.github.marshalljr.pulse.core.model.DaySummary
 import io.github.marshalljr.pulse.core.model.JournalEntry
+import io.github.marshalljr.pulse.core.model.Metric
 import io.github.marshalljr.pulse.core.model.MetricHistory
 import io.github.marshalljr.pulse.core.model.MetricValue
+import io.github.marshalljr.pulse.core.model.NightSummary
 import io.github.marshalljr.pulse.core.model.Signal
 import io.github.marshalljr.pulse.core.model.UserSettings
 import io.github.marshalljr.pulse.data.garmin.GarminApiException
@@ -25,6 +30,7 @@ import io.github.marshalljr.pulse.data.garmin.GarminMapper
 import io.github.marshalljr.pulse.data.garmin.GarminPersonalApiClient
 import io.github.marshalljr.pulse.data.garmin.GarminRateLimitException
 import io.github.marshalljr.pulse.data.garmin.MissingApiKeyException
+import io.github.marshalljr.pulse.data.garmin.RequestBlockedException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -33,27 +39,40 @@ import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
 
 sealed interface SyncOutcome {
     /** [openedSignal] : signal ouvert par cette synchro, à notifier éventuellement. */
-    data class Success(val nightsFetched: Int, val openedSignal: Signal?) : SyncOutcome
+    data class Success(val tasksDone: Int, val tasksSkipped: Int, val openedSignal: Signal?) : SyncOutcome
+
+    /** Tout est déjà à jour : aucune requête envoyée. */
+    data object UpToDate : SyncOutcome
+
+    /** Limite Garmin (429) ou budget du jour atteint : rien avant [until]. Les données déjà reçues sont gardées. */
+    data class Paused(val until: Instant?, val tasksDone: Int, val openedSignal: Signal?) : SyncOutcome
     data object NotConfigured : SyncOutcome
     data object NeedsReconnect : SyncOutcome
     data class Failure(val message: String, val retryable: Boolean) : SyncOutcome
 }
 
 /**
- * Synchronisation avec la Personal API : re-télécharge toujours les [RECENT_DAYS] derniers jours
- * (Garmin corrige ses résumés après une synchro tardive de la montre), stocke le brut, convertit,
- * puis recalcule scores et signaux.
+ * Synchronisation économe avec la Personal API.
+ *
+ * - [FetchPlanner] choisit les plages à demander ; une journée stable n'est jamais redemandée.
+ * - [RequestBudget] compte chaque requête ; l'essentiel (sommeil, résumé du jour) passe d'abord,
+ *   le reste seulement s'il reste des appels.
+ * - Chaque réponse est enregistrée aussitôt : un 429 en cours de route ne fait rien perdre.
  */
 @Singleton
 class SyncRepository @Inject constructor(
     private val client: GarminPersonalApiClient,
+    private val budget: RequestBudget,
     private val rawPayloadDao: RawPayloadDao,
     private val metricDao: DailyMetricDao,
+    private val fetchLogDao: FetchLogDao,
     private val scoreDao: RecoveryScoreDao,
     private val signalDao: SignalDao,
     private val journalDao: JournalDao,
@@ -66,48 +85,80 @@ class SyncRepository @Inject constructor(
     private val detector = SignalDetector()
     private val json: Json = GarminPersonalApiClient.DEFAULT_JSON
 
-    suspend fun sync(): SyncOutcome = mutex.withLock {
-        val attemptAt: Instant = clock.instant()
+    suspend fun sync(force: Boolean = false): SyncOutcome = mutex.withLock {
         if (settingsStore.apiKey() == null) return@withLock SyncOutcome.NotConfigured
         remapIfNeeded()
+        budget.blockedUntil()?.let { until -> return@withLock SyncOutcome.Paused(until, 0, null) }
 
+        val zone: ZoneId = analysisService.zone
         val today: LocalDate = analysisService.today()
-        val backfillDone: Boolean = settingsStore.currentAppState().backfillDone
-        val from: LocalDate = today.minusDays(if (backfillDone) RECENT_DAYS - 1L else BACKFILL_DAYS - 1L)
+        val now: LocalDateTime = LocalDateTime.now(clock)
+        val history: MetricHistory = EntityMappers.history(metricDao.all())
+        val tasks: List<FetchTask> = FetchPlanner.plan(
+            FetchPlanner.Input(
+                today = today,
+                now = now,
+                fetchLog = loadFetchLog(today, zone),
+                nightDates = nightDates(history),
+                incompleteNights = incompleteNights(history),
+                force = force,
+            ),
+        )
+        if (tasks.isEmpty()) return@withLock SyncOutcome.UpToDate
 
-        val outcome: SyncOutcome = try {
-            val values: MutableList<MetricValue> = mutableListOf()
-            var nights = 0
-            var date: LocalDate = from
-            while (!date.isAfter(today)) {
-                val night: List<MetricValue> = fetchNight(date)
-                if (night.isNotEmpty()) nights++
-                values += night
-                date = date.plusDays(1)
+        val nightsWithRhr: MutableSet<LocalDate> = history.dates().filterTo(mutableSetOf()) { history.value(Metric.RESTING_HR, it) != null }
+        var done = 0
+        var skipped = 0
+        var earliest: LocalDate? = null
+        var stop: SyncOutcome? = null
+        for (task in tasks) {
+            if (!budget.canSpend(task.priority)) {
+                skipped++
+                continue
             }
-            values += fetchDays(from, today)
-            metricDao.upsertAll(values.map { EntityMappers.metricEntity(it, attemptAt) })
-            if (!backfillDone) settingsStore.markBackfillDone()
-
-            syncStateDao.upsert(SyncStateEntity(SYNC_KEY, attemptAt.toEpochMilli(), attemptAt.toEpochMilli(), null, false))
-            val opened: Signal? = recompute(from, today)
-            SyncOutcome.Success(nights, opened)
-        } catch (missing: MissingApiKeyException) {
-            SyncOutcome.NotConfigured
-        } catch (auth: GarminAuthException) {
-            recordFailure(attemptAt, auth.message, needsReconnect = true)
-            SyncOutcome.NeedsReconnect
-        } catch (rate: GarminRateLimitException) {
-            recordFailure(attemptAt, "Garmin limite les requêtes, nouvel essai plus tard.", needsReconnect = false)
-            SyncOutcome.Failure("Limite de requêtes Garmin", retryable = true)
-        } catch (api: GarminApiException) {
-            recordFailure(attemptAt, api.message, needsReconnect = false)
-            SyncOutcome.Failure(api.message ?: "Erreur Garmin", retryable = api.statusCode >= 500)
-        } catch (io: IOException) {
-            recordFailure(attemptAt, "Réseau indisponible", needsReconnect = false)
-            SyncOutcome.Failure("Réseau indisponible", retryable = true)
+            try {
+                val values: List<MetricValue> = execute(task, zone, nightsWithRhr)
+                metricDao.upsertAll(values.map { EntityMappers.metricEntity(it, clock.instant()) })
+                logFetched(task, clock.instant())
+                done++
+                earliest = minOf(earliest ?: task.start, task.start)
+            } catch (rate: GarminRateLimitException) {
+                budget.onRateLimited(rate.retryAfterSeconds)
+                stop = SyncOutcome.Paused(budget.blockedUntil(), done, null)
+            } catch (blocked: RequestBlockedException) {
+                stop = SyncOutcome.Paused(blocked.until, done, null)
+            } catch (missing: MissingApiKeyException) {
+                return@withLock SyncOutcome.NotConfigured
+            } catch (auth: GarminAuthException) {
+                recordState(success = false, message = auth.message, needsReconnect = true)
+                return@withLock SyncOutcome.NeedsReconnect
+            } catch (api: GarminApiException) {
+                if (api.statusCode in 400..499) {
+                    // Requête refusée (plage trop longue, endpoint indisponible…) : ne pas la relancer en boucle.
+                    logFetched(task, clock.instant())
+                    recordState(success = false, message = "${task.endpoint.key} refusé par Garmin (${api.statusCode})", needsReconnect = false)
+                    continue
+                }
+                stop = SyncOutcome.Failure(api.message ?: "Erreur Garmin", retryable = true)
+            } catch (io: IOException) {
+                stop = SyncOutcome.Failure("Réseau indisponible", retryable = true)
+            }
+            if (stop != null) break
         }
-        outcome
+
+        val opened: Signal? = earliest?.let { recompute(it, today) }
+        if (done > 0) recordState(success = true, message = (stop as? SyncOutcome.Failure)?.message, needsReconnect = false)
+        when (val ended = stop) {
+            is SyncOutcome.Paused -> {
+                recordState(success = done > 0, message = "Limite Garmin atteinte : reprise automatique plus tard.", needsReconnect = false)
+                ended.copy(tasksDone = done, openedSignal = opened)
+            }
+            is SyncOutcome.Failure -> {
+                if (done == 0) recordState(success = false, message = ended.message, needsReconnect = false)
+                if (done > 0) SyncOutcome.Success(done, skipped, opened) else ended
+            }
+            else -> if (done == 0 && skipped > 0) SyncOutcome.Paused(null, 0, null) else SyncOutcome.Success(done, skipped, opened)
+        }
     }
 
     /** Recalcule les scores et l'état des signaux (aussi appelé après une saisie de journal). */
@@ -124,6 +175,68 @@ class SyncRepository @Inject constructor(
             date = date.plusDays(1)
         }
         return evaluateSignals(to, history, settings, signals, journal)
+    }
+
+    private suspend fun execute(task: FetchTask, zone: ZoneId, nightsWithRhr: MutableSet<LocalDate>): List<MetricValue> {
+        val key: String = if (task.start == task.end) task.start.toString() else "${task.start}_${task.end}"
+        return when (task.endpoint) {
+            GarminEndpoint.SLEEP -> {
+                val body: JsonElement? = client.sleepSummaries(task.start, task.end).also { store(task.endpoint.key, key, it) }
+                nightValues(GarminMapper.nightsFromSleepSummaries(body), zone, nightsWithRhr)
+            }
+            GarminEndpoint.SLEEP_DETAIL -> {
+                val body: JsonElement? = client.dailySleep(task.start).also { store(task.endpoint.key, key, it) }
+                nightValues(listOfNotNull(GarminMapper.nightFromDailySleep(task.start, body, null, null)), zone, nightsWithRhr)
+            }
+            GarminEndpoint.DAILY_SUMMARIES -> {
+                val body: JsonElement? = client.dailySummaries(task.start, task.end).also { store(task.endpoint.key, key, it) }
+                dayValues(GarminMapper.daysFromSummaries(body, null, null), nightsWithRhr)
+            }
+            GarminEndpoint.BODY_BATTERY -> {
+                val body: JsonElement? = client.bodyBattery(task.start, task.end).also { store(task.endpoint.key, key, it) }
+                dayValues(GarminMapper.daysFromSummaries(null, null, body), nightsWithRhr)
+            }
+            GarminEndpoint.HRV -> {
+                val body: JsonElement? = client.hrvSummaries(task.start, task.end).also { store(task.endpoint.key, key, it) }
+                GarminMapper.hrvByDate(body).map { (date, value) -> MetricValue(date, Metric.NIGHT_HRV, value) }
+            }
+        }
+    }
+
+    private fun nightValues(nights: List<NightSummary>, zone: ZoneId, nightsWithRhr: MutableSet<LocalDate>): List<MetricValue> =
+        nights.flatMap { night ->
+            val values: Map<Metric, Double> = night.metricValues(zone)
+            if (Metric.RESTING_HR in values) nightsWithRhr.add(night.date)
+            values.map { (metric, value) -> MetricValue(night.date, metric, value) }
+        }
+
+    /** Valeurs du jour ; la FC au repos du résumé quotidien sert seulement si la nuit ne l'a pas fournie. */
+    private fun dayValues(days: List<DaySummary>, nightsWithRhr: Set<LocalDate>): List<MetricValue> =
+        days.flatMap { day ->
+            val values: MutableList<MetricValue> = day.metricValues().map { (metric, value) -> MetricValue(day.date, metric, value) }.toMutableList()
+            val rhr: Double? = day.restingHeartRate
+            if (rhr != null && rhr > 0 && day.date !in nightsWithRhr) values += MetricValue(day.date, Metric.RESTING_HR, rhr)
+            values
+        }
+
+    private fun nightDates(history: MetricHistory): Set<LocalDate> =
+        history.dates().filterTo(mutableSetOf()) { history.value(Metric.SLEEP_DURATION, it) != null }
+
+    private fun incompleteNights(history: MetricHistory): Set<LocalDate> =
+        nightDates(history).filterTo(mutableSetOf()) { date -> Metric.NIGHT_DETAIL.any { history.value(it, date) == null } }
+
+    private suspend fun loadFetchLog(today: LocalDate, zone: ZoneId): Map<GarminEndpoint, Map<LocalDate, LocalDateTime>> =
+        fetchLogDao.since(today.minusDays(FetchPlanner.WINDOW_DAYS.toLong()).toString())
+            .mapNotNull { entry ->
+                val endpoint: GarminEndpoint = GarminEndpoint.fromKey(entry.endpoint) ?: return@mapNotNull null
+                val date: LocalDate = runCatching { LocalDate.parse(entry.date) }.getOrNull() ?: return@mapNotNull null
+                Triple(endpoint, date, LocalDateTime.ofInstant(Instant.ofEpochMilli(entry.fetchedAt), zone))
+            }
+            .groupBy({ it.first }, { it.second to it.third })
+            .mapValues { (_, pairs) -> pairs.toMap() }
+
+    private suspend fun logFetched(task: FetchTask, at: Instant) {
+        fetchLogDao.upsertAll(task.dates.map { FetchLogEntity(task.endpoint.key, it.toString(), at.toEpochMilli()) })
     }
 
     private suspend fun evaluateSignals(
@@ -180,90 +293,64 @@ class SyncRepository @Inject constructor(
         componentsJson = "{}", algoVersion = DailyAnalysis.ALGORITHM_VERSION, computedAt = clock.millis(),
     )
 
-    private suspend fun fetchNight(date: LocalDate): List<MetricValue> {
-        val sleep: JsonElement? = client.dailySleep(date).also { store(ENDPOINT_SLEEP, date.toString(), it) }
-        val heartRate: JsonElement? = client.dailyHeartRate(date).also { store(ENDPOINT_HEART_RATE, date.toString(), it) }
-        val hrv: JsonElement? = optional { client.hrv(date) }.also { store(ENDPOINT_HRV, date.toString(), it) }
-        return GarminMapper.nightFromDailySleep(date, sleep, heartRate, hrv)
-            ?.let { night -> night.metricValues().map { (metric, value) -> MetricValue(night.date, metric, value) } }
-            .orEmpty()
-    }
-
-    private suspend fun fetchDays(from: LocalDate, to: LocalDate): List<MetricValue> {
-        val values: MutableList<MetricValue> = mutableListOf()
-        var start: LocalDate = from
-        while (!start.isAfter(to)) {
-            val end: LocalDate = minOf(start.plusDays(RANGE_CHUNK_DAYS - 1L), to)
-            val key = "${start}_$end"
-            val summaries: JsonElement? = client.dailySummaries(start, end).also { store(ENDPOINT_SUMMARIES, key, it) }
-            val stress: JsonElement? = optional { client.dailyStress(start, end) }.also { store(ENDPOINT_STRESS, key, it) }
-            val battery: JsonElement? = optional { client.bodyBattery(start, end) }.also { store(ENDPOINT_BODY_BATTERY, key, it) }
-            for (day in GarminMapper.daysFromSummaries(summaries, stress, battery)) {
-                day.metricValues().forEach { (metric, value) -> values += MetricValue(day.date, metric, value) }
-            }
-            start = end.plusDays(1)
-        }
-        return values
-    }
-
-    /** Endpoint secondaire : une erreur (hors authentification) ne doit pas faire échouer toute la synchro. */
-    private suspend fun optional(call: suspend () -> JsonElement?): JsonElement? = try {
-        call()
-    } catch (auth: GarminAuthException) {
-        throw auth
-    } catch (rate: GarminRateLimitException) {
-        throw rate
-    } catch (other: GarminApiException) {
-        null
-    }
-
     private suspend fun store(endpoint: String, key: String, body: JsonElement?) {
         if (body == null) return
         val text: String = body.toString()
         rawPayloadDao.upsert(RawPayloadEntity(endpoint, key, text, text.hashCode(), clock.millis()))
     }
 
-    /** Quand le mapping change de version, re-convertit toutes les réponses brutes déjà stockées. */
+    /** Quand le mapping change de version, re-convertit toutes les réponses brutes déjà stockées, sans requête. */
     private suspend fun remapIfNeeded() {
         if (settingsStore.currentAppState().mapperVersion == GarminMapper.VERSION) return
+        val zone: ZoneId = analysisService.zone
         val raw: Map<String, Map<String, JsonElement>> = rawPayloadDao.all()
             .groupBy { it.endpoint }
             .mapValues { (_, items) -> items.associate { it.payloadKey to json.parseToJsonElement(it.json) } }
+        val nightsWithRhr: MutableSet<LocalDate> = mutableSetOf()
         val values: MutableList<MetricValue> = mutableListOf()
-        val nightKeys: Set<String> = raw[ENDPOINT_SLEEP].orEmpty().keys + raw[ENDPOINT_HEART_RATE].orEmpty().keys
-        for (key in nightKeys) {
-            val date: LocalDate = runCatching { LocalDate.parse(key) }.getOrNull() ?: continue
-            GarminMapper.nightFromDailySleep(date, raw[ENDPOINT_SLEEP]?.get(key), raw[ENDPOINT_HEART_RATE]?.get(key), raw[ENDPOINT_HRV]?.get(key))
-                ?.let { night -> night.metricValues().forEach { (metric, value) -> values += MetricValue(night.date, metric, value) } }
+
+        for ((_, body) in raw[GarminEndpoint.SLEEP.key].orEmpty()) {
+            values += nightValues(GarminMapper.nightsFromSleepSummaries(body), zone, nightsWithRhr)
         }
-        for ((key, summaries) in raw[ENDPOINT_SUMMARIES].orEmpty()) {
-            for (day in GarminMapper.daysFromSummaries(summaries, raw[ENDPOINT_STRESS]?.get(key), raw[ENDPOINT_BODY_BATTERY]?.get(key))) {
-                day.metricValues().forEach { (metric, value) -> values += MetricValue(day.date, metric, value) }
-            }
+        // Détail par nuit (et réponses par jour de la version 1 : FC et VFC séparées).
+        for ((key, body) in raw[GarminEndpoint.SLEEP_DETAIL.key].orEmpty()) {
+            val date: LocalDate = runCatching { LocalDate.parse(key) }.getOrNull() ?: continue
+            val night: NightSummary? = GarminMapper.nightFromDailySleep(date, body, raw[LEGACY_HEART_RATE]?.get(key), raw[LEGACY_HRV]?.get(key))
+            values += nightValues(listOfNotNull(night), zone, nightsWithRhr)
+        }
+        for ((_, body) in raw[GarminEndpoint.HRV.key].orEmpty()) {
+            GarminMapper.hrvByDate(body).forEach { (date, value) -> values += MetricValue(date, Metric.NIGHT_HRV, value) }
+        }
+        for ((key, body) in raw[GarminEndpoint.DAILY_SUMMARIES.key].orEmpty()) {
+            values += dayValues(GarminMapper.daysFromSummaries(body, raw[LEGACY_STRESS]?.get(key), null), nightsWithRhr)
+        }
+        for ((_, body) in raw[GarminEndpoint.BODY_BATTERY.key].orEmpty()) {
+            values += dayValues(GarminMapper.daysFromSummaries(null, null, body), nightsWithRhr)
         }
         if (values.isNotEmpty()) metricDao.upsertAll(values.map { EntityMappers.metricEntity(it, clock.instant()) })
         settingsStore.setMapperVersion(GarminMapper.VERSION)
     }
 
-    private suspend fun recordFailure(at: Instant, message: String?, needsReconnect: Boolean) {
+    private suspend fun recordState(success: Boolean, message: String?, needsReconnect: Boolean) {
+        val now: Long = clock.millis()
         val previous: SyncStateEntity? = syncStateDao.get(SYNC_KEY)
         syncStateDao.upsert(
-            SyncStateEntity(SYNC_KEY, previous?.lastSuccessAt, at.toEpochMilli(), message, needsReconnect),
+            SyncStateEntity(
+                key = SYNC_KEY,
+                lastSuccessAt = if (success) now else previous?.lastSuccessAt,
+                lastAttemptAt = now,
+                lastError = message,
+                needsReconnect = needsReconnect,
+            ),
         )
     }
 
     companion object {
         const val SYNC_KEY: String = "garmin"
-        const val RECENT_DAYS: Int = 4
-        const val BACKFILL_DAYS: Int = 42
-        const val RANGE_CHUNK_DAYS: Int = 28
         const val SIGNAL_LOOKBACK_DAYS: Long = 7
 
-        private const val ENDPOINT_SLEEP = "dailySleep"
-        private const val ENDPOINT_HEART_RATE = "dailyHeartRate"
-        private const val ENDPOINT_HRV = "hrv"
-        private const val ENDPOINT_SUMMARIES = "dailySummaries"
-        private const val ENDPOINT_STRESS = "dailyStress"
-        private const val ENDPOINT_BODY_BATTERY = "bodyBattery"
+        private const val LEGACY_HEART_RATE = "dailyHeartRate"
+        private const val LEGACY_HRV = "hrv"
+        private const val LEGACY_STRESS = "dailyStress"
     }
 }

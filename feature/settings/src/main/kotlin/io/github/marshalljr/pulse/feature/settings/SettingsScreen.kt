@@ -17,10 +17,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -50,7 +48,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.marshalljr.pulse.core.analytics.Formatters
 import io.github.marshalljr.pulse.core.designsystem.Eyebrow
+import io.github.marshalljr.pulse.core.designsystem.PrimaryButton
 import io.github.marshalljr.pulse.core.designsystem.PulseCard
+import io.github.marshalljr.pulse.core.designsystem.SecondaryButton
 import io.github.marshalljr.pulse.core.designsystem.PulseTheme
 import io.github.marshalljr.pulse.core.designsystem.SectionHeader
 import io.github.marshalljr.pulse.core.designsystem.StatRow
@@ -199,13 +199,31 @@ private fun GarminCard(settings: UserSettings, sync: SyncStatus?, syncing: Boole
             )
             StatRow("Dernière nuit reçue", sync?.nightDataUntil?.format(DATE) ?: "–")
             StatRow("Expiration de la clé", settings.apiKeyExpiresOn?.format(DATE) ?: "inconnue")
-            sync?.lastError?.let { error ->
-                Text(error, style = MaterialTheme.typography.bodySmall, color = PulseTheme.colors.watch)
+            if (sync != null) {
+                StatRow("Requêtes Garmin aujourd'hui", "${sync.requestsToday} / ${sync.requestsCap}")
+                val pause = sync.pausedUntil
+                if (pause != null) {
+                    Text(
+                        "Garmin a limité les requêtes : reprise automatique vers ${pause.atZone(ZoneId.systemDefault()).format(TIME)}.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PulseTheme.colors.watch,
+                    )
+                } else {
+                    sync.lastError?.let { error ->
+                        Text(error, style = MaterialTheme.typography.bodySmall, color = PulseTheme.colors.watch)
+                    }
+                }
+                Text(
+                    "Pulse demande d'abord le sommeil et le résumé du jour, puis le reste s'il reste du budget. Une journée déjà complète n'est jamais redemandée.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PulseTheme.colors.textMuted,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = actions::syncNow, enabled = !syncing) { Text(if (syncing) "Synchro…" else "Synchroniser") }
-                OutlinedButton(onClick = actions::clearApiKey) { Text("Retirer la clé") }
+                PrimaryButton(if (syncing) "Synchro…" else "Synchroniser", onClick = actions::syncNow, enabled = !syncing)
+                SecondaryButton("Retirer la clé", onClick = actions::clearApiKey)
             }
         } else {
             ApiKeyForm(onSave = actions::saveApiKey)
@@ -247,8 +265,8 @@ private fun ApiKeyForm(onSave: (String, Int) -> Unit) {
             ) { Text(label) }
         }
     }
-    Spacer(Modifier.height(8.dp))
-    Button(onClick = { onSave(key, validity); key = "" }, enabled = key.isNotBlank()) { Text("Enregistrer et synchroniser") }
+    Spacer(Modifier.height(12.dp))
+    PrimaryButton("Enregistrer et synchroniser", onClick = { onSave(key, validity); key = "" }, enabled = key.isNotBlank(), modifier = Modifier.fillMaxWidth())
 }
 
 @Composable

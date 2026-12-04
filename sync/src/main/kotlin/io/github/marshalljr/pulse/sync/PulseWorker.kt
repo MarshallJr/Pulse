@@ -21,7 +21,6 @@ import io.github.marshalljr.pulse.core.data.SyncOutcome
 import io.github.marshalljr.pulse.core.data.SyncRepository
 import io.github.marshalljr.pulse.core.datastore.AppState
 import io.github.marshalljr.pulse.core.datastore.SettingsStore
-import io.github.marshalljr.pulse.core.model.Metric
 import io.github.marshalljr.pulse.core.model.Signal
 import io.github.marshalljr.pulse.core.model.UserSettings
 import java.time.Clock
@@ -53,15 +52,14 @@ class PulseWorker @AssistedInject constructor(
         if (!settings.apiKeyConfigured) return Result.success()
 
         val now: LocalDateTime = LocalDateTime.now(clock)
-        val before: DayOverview = healthRepository.currentOverview()
-        val plan: SyncPlanner.Plan = SyncPlanner.plan(now, clock.instant(), before, settings)
+        // Le planificateur de SyncRepository décide seul quoi demander : souvent zéro requête.
         var openedSignal: Signal? = null
-        if (plan.shouldSync) {
-            when (val outcome: SyncOutcome = syncRepository.sync()) {
-                is SyncOutcome.Success -> openedSignal = outcome.openedSignal
-                is SyncOutcome.Failure -> if (outcome.retryable && runAttemptCount < 2) return Result.retry()
-                SyncOutcome.NeedsReconnect, SyncOutcome.NotConfigured -> Unit
-            }
+        when (val outcome: SyncOutcome = syncRepository.sync()) {
+            is SyncOutcome.Success -> openedSignal = outcome.openedSignal
+            is SyncOutcome.Paused -> openedSignal = outcome.openedSignal
+            // Une limite Garmin n'est jamais relancée ; seule une coupure réseau mérite un nouvel essai.
+            is SyncOutcome.Failure -> if (outcome.retryable && runAttemptCount < 1) return Result.retry()
+            SyncOutcome.UpToDate, SyncOutcome.NeedsReconnect, SyncOutcome.NotConfigured -> Unit
         }
 
         val overview: DayOverview = healthRepository.currentOverview()
@@ -91,7 +89,7 @@ class PulseWorker @AssistedInject constructor(
         val today: LocalDate = now.toLocalDate()
         if (!settings.morningReportEnabled || appState.lastMorningReportDate == today) return
         if (now.toLocalTime().isBefore(settings.morningReportTime)) return
-        val ready: Boolean = overview.date == today && overview.analysis.hasNightData
+        val ready: Boolean = overview.date == today && overview.hasNight
         if (!ready && now.toLocalTime().isBefore(MORNING_GIVE_UP)) return
         val score: RecoveryScore = overview.analysis.score
         val title: String = when (score) {
@@ -132,32 +130,6 @@ class PulseWorker @AssistedInject constructor(
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(UNIQUE_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
-        }
-    }
-}
-
-/** Règles de déclenchement de la synchro, séparées pour être testables. */
-internal object SyncPlanner {
-    data class Plan(val shouldSync: Boolean, val reason: String)
-
-    private val MORNING_START: LocalTime = LocalTime.of(6, 0)
-    private val MORNING_END: LocalTime = LocalTime.of(11, 0)
-
-    fun plan(now: LocalDateTime, nowInstant: Instant, overview: DayOverview, settings: UserSettings): Plan {
-        val lastSuccess: Instant? = overview.sync.lastSuccessAt
-        val minutesSince: Long = lastSuccess?.let { Duration.between(it, nowInstant).toMinutes() }
-            ?: Long.MAX_VALUE
-        val time: LocalTime = now.toLocalTime()
-        val nightMissing: Boolean = overview.sync.nightDataUntil != now.toLocalDate() ||
-            overview.analysis.assessments[Metric.SLEEP_DURATION]?.value == null
-        val beforeEvening: Boolean = !time.isBefore(settings.eveningReportTime.minusMinutes(60)) &&
-            time.isBefore(settings.eveningReportTime.plusMinutes(1))
-        return when {
-            lastSuccess == null -> Plan(true, "première synchro")
-            time >= MORNING_START && time < MORNING_END && nightMissing && minutesSince >= 25 -> Plan(true, "nuit attendue")
-            beforeEvening && minutesSince >= 30 -> Plan(true, "avant le rapport du soir")
-            minutesSince >= 120 -> Plan(true, "synchro régulière")
-            else -> Plan(false, "données récentes")
         }
     }
 }
