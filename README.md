@@ -1,0 +1,65 @@
+# Pulse
+
+Appli Android personnelle qui lit les données de ma Garmin Vivoactive 5 via la
+[Garmin Connect Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-faq/)
+et les compare à **ma propre ligne de base** (médiane et MAD sur 28 nuits).
+
+Pulse signale des écarts statistiques, jamais des diagnostics. Ce n'est pas un dispositif médical.
+
+## Ce que fait la v0.1
+
+- **Aujourd'hui** : score de récupération (0–100, une nuit dans ta moyenne vaut 70), cartes des indicateurs de la nuit
+  avec l'écart à la base et un statut (Habituel / À surveiller / Inhabituel), bandeau de signal, activité du jour,
+  rapport du soir après 20 h, fraîcheur des données.
+- **Détail d'un indicateur** : courbe sur 7, 30 ou 90 jours avec la plage habituelle (médiane ± 1,5 dispersion robuste).
+- **Signaux** : au moins 2 indicateurs physiologiques hors plage pendant 2 nuits (ou 1 indicateur inhabituel 3 nuits),
+  avec historique, raisons chiffrées et contexte du journal.
+- **Tendances** : pas de la semaine, minutes d'intensité (objectif OMS 150 min), dette de sommeil contre un besoin fixe.
+- **Journal** : alcool, café tardif, sport, « patraque », médicament, note libre, en un tap.
+- **Réglages** : clé Personal API (chiffrée avec Tink + Android Keystore), notifications matin/soir/signaux,
+  sensibilité, besoin de sommeil, thème.
+- **Synchro** : WorkManager toutes les 30 min, plus serrée le matin ; re-téléchargement glissant des 4 derniers jours ;
+  rattrapage de 42 jours au premier lancement ; réponses brutes conservées pour pouvoir tout re-convertir.
+
+## Architecture
+
+```
+app ─ navigation, Hilt, WorkManager
+feature:* ─ today, detail, signals, trends, journal, settings (Compose + ViewModel)
+sync ─ PulseWorker (synchro + notifications)
+core:data ─ repositories (Health, Sync, Signal, Journal)
+core:database (Room) · core:datastore (réglages, clé chiffrée) · data:garmin (client Personal API, JVM pur)
+core:analytics ─ base, statuts, score, signaux, textes (Kotlin pur, testé sans Android)
+core:model ─ types du domaine
+```
+
+Les seuils de départ sont dans `core/analytics/.../MetricThresholds.kt` et les poids du score dans
+`RecoveryScore.kt`. Ils sont à recalibrer après 4 à 6 semaines de vraies données.
+
+## Démarrer
+
+1. Ouvre le projet dans Android Studio (JDK 17) et lance `app` sur ton téléphone.
+2. Sur Garmin Connect (web) : Réglages > Personal API Key > Créer une clé. Colle-la dans Réglages > Connexion Garmin.
+3. Le premier lancement récupère 42 jours d'historique. Le score apparaît après 7 nuits, les signaux après 14.
+
+En ligne de commande : `./gradlew test` (tests unitaires) et `./gradlew assembleDebug`.
+
+## Spike : vérifier les champs Garmin
+
+Les noms de champs JSON de la Personal API sont repris du format Garmin Connect connu et lus de façon tolérante.
+Pour confirmer ce que ta montre renvoie vraiment :
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+python -m pip install garmin-connect-personal-api-python
+export GARMIN_PERSONAL_API_KEY='ta-clé'
+python tools/spike/capture.py --days 30
+```
+
+Le script enregistre les réponses dans `tools/spike/data/` (ignoré par git) et liste les champs présents ou absents.
+Si un champ manque ou porte un autre nom, ajuste `GarminMapper.kt` et incrémente `GarminMapper.VERSION` :
+les réponses déjà stockées seront re-converties au prochain lancement.
+
+## Versions
+
+Une release GitHub est publiée à chaque tag `v*` (workflow `release.yml`), avec l'APK signé par la clé de debug.
