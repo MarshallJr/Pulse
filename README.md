@@ -67,7 +67,7 @@ Pour confirmer ce que ta montre renvoie vraiment :
 python3 -m venv .venv && source .venv/bin/activate
 python -m pip install garmin-connect-personal-api-python
 export GARMIN_PERSONAL_API_KEY='ta-clé'
-python tools/spike/capture.py --days 30
+python tools/spike/capture.py --days 7
 ```
 
 Le script enregistre les réponses dans `tools/spike/data/` (ignoré par git) et liste les champs présents ou absents.
