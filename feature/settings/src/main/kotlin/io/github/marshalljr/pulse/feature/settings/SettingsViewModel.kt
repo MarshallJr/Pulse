@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.marshalljr.pulse.core.data.HealthRepository
+import io.github.marshalljr.pulse.core.data.SyncMessages
 import io.github.marshalljr.pulse.core.data.SyncOutcome
 import io.github.marshalljr.pulse.core.data.SyncRepository
 import io.github.marshalljr.pulse.core.datastore.SettingsStore
@@ -60,11 +61,11 @@ class SettingsViewModel @Inject constructor(
         if (busy.value) return
         viewModelScope.launch {
             busy.value = true
-            feedback.value = when (val outcome = syncRepository.sync()) {
-                is SyncOutcome.Success -> "Synchro réussie : ${outcome.nightsFetched} nuit(s) récupérée(s)."
-                SyncOutcome.NotConfigured -> "Ajoute d'abord ta clé Garmin."
+            val outcome: SyncOutcome = syncRepository.sync(force = true)
+            feedback.value = when (outcome) {
+                is SyncOutcome.Success -> SyncMessages.of(outcome) ?: "Synchro réussie : ${outcome.tasksDone} requête(s) utile(s)."
                 SyncOutcome.NeedsReconnect -> "Garmin refuse cette clé. Vérifie-la ou crée-en une nouvelle."
-                is SyncOutcome.Failure -> outcome.message
+                else -> SyncMessages.of(outcome)
             }
             busy.value = false
         }

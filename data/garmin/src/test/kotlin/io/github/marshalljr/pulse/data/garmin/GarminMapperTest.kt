@@ -70,6 +70,34 @@ class GarminMapperTest {
     }
 
     @Test
+    fun `maps a sleep summaries range with and without envelope`() {
+        val range = parse(
+            """[
+              {"dailySleepDTO":{"calendarDate":"2026-12-03","sleepTimeSeconds":27000,"deepSleepSeconds":6000,"remSleepSeconds":5400,"lightSleepSeconds":15600},"restingHeartRate":55},
+              {"calendarDate":"2026-12-04","sleepTimeSeconds":26280,"averageSpO2Value":96,"avgSleepStress":31}
+            ]""",
+        )
+        val nights: List<NightSummary> = GarminMapper.nightsFromSleepSummaries(range)
+        assertEquals(listOf(LocalDate.of(2026, 12, 3), LocalDate.of(2026, 12, 4)), nights.map { it.date })
+        assertEquals(55.0, nights[0].restingHeartRate)
+        assertEquals(100.0, nights[0].metricValues().getValue(Metric.SLEEP_DEEP))
+        assertEquals(96.0, nights[1].averageSpo2)
+    }
+
+    @Test
+    fun `maps an hrv range`() {
+        val hrv = parse("""{"hrvSummaries":[{"calendarDate":"2026-12-03","lastNightAvg":43},{"calendarDate":"2026-12-04","lastNightAvg":39}]}""")
+        assertEquals(mapOf(LocalDate.of(2026, 12, 3) to 43.0, LocalDate.of(2026, 12, 4) to 39.0), GarminMapper.hrvByDate(hrv))
+    }
+
+    @Test
+    fun `bedtime is stored as minutes after noon in the local zone`() {
+        val night: NightSummary = assertNotNull(GarminMapper.nightFromDailySleep(LocalDate.of(2026, 12, 4), sleep, null, null))
+        // 1764801600000 = 22 h 40 UTC un 3 décembre → 23 h 40 à Paris → 11 h 40 après midi.
+        assertEquals(700.0, night.metricValues(java.time.ZoneId.of("Europe/Paris")).getValue(Metric.BEDTIME))
+    }
+
+    @Test
     fun `an empty night gives nothing`() {
         assertNull(GarminMapper.nightFromDailySleep(LocalDate.of(2026, 12, 4), parse("{}"), null, null))
     }

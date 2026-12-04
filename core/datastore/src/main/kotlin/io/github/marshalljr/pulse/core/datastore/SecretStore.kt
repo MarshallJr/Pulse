@@ -49,15 +49,40 @@ class SecretStore @Inject constructor(
     }
 
     suspend fun clear() = withContext(Dispatchers.IO) {
-        prefs.edit().remove(KEY_API).apply()
+        prefs.edit().remove(KEY_API).remove(KEY_TOKEN).remove(KEY_TOKEN_EXPIRES).apply()
+    }
+
+    /** Jeton d'accès Garmin (valable 24 h), chiffré comme la clé. */
+    suspend fun saveToken(token: String?, expiresAtMillis: Long) = withContext(Dispatchers.IO) {
+        if (token == null) {
+            prefs.edit().remove(KEY_TOKEN).remove(KEY_TOKEN_EXPIRES).apply()
+        } else {
+            val cipher: ByteArray = aead.encrypt(token.toByteArray(Charsets.UTF_8), TOKEN_ASSOCIATED_DATA)
+            prefs.edit()
+                .putString(KEY_TOKEN, Base64.encodeToString(cipher, Base64.NO_WRAP))
+                .putLong(KEY_TOKEN_EXPIRES, expiresAtMillis)
+                .apply()
+        }
+    }
+
+    /** Renvoie le jeton et son expiration (epoch ms), ou null. */
+    suspend fun token(): Pair<String, Long>? = withContext(Dispatchers.IO) {
+        val encoded: String = prefs.getString(KEY_TOKEN, null) ?: return@withContext null
+        val expires: Long = prefs.getLong(KEY_TOKEN_EXPIRES, 0L)
+        runCatching {
+            String(aead.decrypt(Base64.decode(encoded, Base64.NO_WRAP), TOKEN_ASSOCIATED_DATA), Charsets.UTF_8) to expires
+        }.getOrNull()
     }
 
     private companion object {
         const val PREFS_NAME = "pulse_secrets"
         const val KEY_API = "garmin_api_key"
+        const val KEY_TOKEN = "garmin_access_token"
+        const val KEY_TOKEN_EXPIRES = "garmin_access_token_expires"
         const val KEYSET_NAME = "pulse_keyset"
         const val KEYSET_PREFS = "pulse_keyset_prefs"
         const val MASTER_KEY_URI = "android-keystore://pulse_master_key"
         val ASSOCIATED_DATA: ByteArray = "pulse-garmin-api-key".toByteArray(Charsets.UTF_8)
+        val TOKEN_ASSOCIATED_DATA: ByteArray = "pulse-garmin-access-token".toByteArray(Charsets.UTF_8)
     }
 }

@@ -1,13 +1,13 @@
 package io.github.marshalljr.pulse.core.designsystem
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,14 +31,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -47,10 +42,10 @@ import androidx.compose.ui.unit.dp
 /** Tonalité visuelle d'un statut ; les écrans font la correspondance avec les statuts métier. */
 enum class StatusTone { GOOD, WATCH, ALERT, NEUTRAL, PENDING }
 
-private data class ToneStyle(val content: Color, val container: Color, val icon: ImageVector)
+internal data class ToneStyle(val content: Color, val container: Color, val icon: ImageVector)
 
 @Composable
-private fun toneStyle(tone: StatusTone): ToneStyle {
+internal fun toneStyle(tone: StatusTone): ToneStyle {
     val colors: PulseColors = PulseTheme.colors
     return when (tone) {
         StatusTone.GOOD -> ToneStyle(colors.good, colors.goodContainer, Icons.Outlined.CheckCircle)
@@ -60,6 +55,9 @@ private fun toneStyle(tone: StatusTone): ToneStyle {
         StatusTone.PENDING -> ToneStyle(colors.textMuted, colors.neutralContainer, Icons.Outlined.HourglassEmpty)
     }
 }
+
+@Composable
+fun toneColor(tone: StatusTone): Color = toneStyle(tone).content
 
 /** Puce de statut : icône + libellé, jamais la couleur seule. */
 @Composable
@@ -78,12 +76,15 @@ fun StatusChip(label: String, tone: StatusTone, modifier: Modifier = Modifier) {
     }
 }
 
+/** Carte de base : fond légèrement relevé, bordure très discrète, dégradé optionnel. */
 @Composable
 fun PulseCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     container: Color = PulseTheme.colors.surface,
     border: Color = PulseTheme.colors.line,
+    gradient: Brush? = null,
+    contentPadding: PaddingValues = PaddingValues(18.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
@@ -94,7 +95,12 @@ fun PulseCard(
         color = container,
         border = BorderStroke(1.dp, border),
     ) {
-        Column(modifier = Modifier.padding(16.dp), content = content)
+        Column(
+            modifier = Modifier
+                .then(if (gradient != null) Modifier.background(gradient) else Modifier)
+                .padding(contentPadding),
+            content = content,
+        )
     }
 }
 
@@ -104,20 +110,30 @@ fun Eyebrow(text: String, modifier: Modifier = Modifier, color: Color = PulseThe
 }
 
 @Composable
-fun SectionHeader(title: String, modifier: Modifier = Modifier, action: String? = null, onAction: (() -> Unit)? = null) {
+fun SectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    iconTint: Color = PulseTheme.colors.violet,
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
     Row(
-        modifier = modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp),
+        modifier = modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         if (action != null && onAction != null) {
             Text(
                 action,
-                style = MaterialTheme.typography.labelMedium,
-                color = PulseTheme.colors.good,
+                style = MaterialTheme.typography.labelLarge,
+                color = PulseTheme.colors.violet,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onAction)
                     .padding(horizontal = 8.dp, vertical = 12.dp),
             )
@@ -125,34 +141,21 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier, action: String? 
     }
 }
 
-/** Anneau du score de récupération. [score] null : anneau vide (calibration ou données absentes). */
+/** Pastille d'icône teintée, pour les indicateurs et les listes. */
 @Composable
-fun ScoreRing(score: Int?, modifier: Modifier = Modifier, size: Dp = 112.dp, caption: String = "/ 100") {
-    val colors: PulseColors = PulseTheme.colors
+fun IconBadge(icon: ImageVector, tint: Color, modifier: Modifier = Modifier, size: Dp = 36.dp) {
     Box(
         modifier = modifier
             .size(size)
-            .semantics { contentDescription = if (score != null) "Score de récupération $score sur 100" else "Score indisponible" },
+            .clip(RoundedCornerShape(12.dp))
+            .background(tint.copy(alpha = 0.16f)),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.size(size)) {
-            val stroke = 9.dp.toPx()
-            val diameter = this.size.minDimension - stroke
-            val topLeft = Offset(stroke / 2, stroke / 2)
-            val arcSize = Size(diameter, diameter)
-            drawArc(colors.goodContainer, -90f, 360f, false, topLeft, arcSize, style = Stroke(stroke))
-            if (score != null) {
-                drawArc(colors.good, -90f, 360f * score.coerceIn(0, 100) / 100f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
-            }
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(score?.toString() ?: "–", style = MaterialTheme.typography.displaySmall)
-            Text(caption, style = MaterialTheme.typography.bodySmall, color = colors.textMuted)
-        }
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(size * 0.55f))
     }
 }
 
-/** Carte d'indicateur : valeur, écart à la base, statut. */
+/** Ancienne carte d'indicateur (écran de détail) : valeur, écart à la base, statut. */
 @Composable
 fun MetricCard(
     label: String,
@@ -184,9 +187,9 @@ fun MetricCard(
 @Composable
 fun AlertBanner(title: String, text: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val colors: PulseColors = PulseTheme.colors
-    PulseCard(modifier = modifier, onClick = onClick, container = colors.watchContainer, border = colors.watch.copy(alpha = 0.4f)) {
+    PulseCard(modifier = modifier, onClick = onClick, container = colors.surface, border = colors.watch.copy(alpha = 0.45f)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(Icons.Outlined.Visibility, contentDescription = null, tint = colors.watch, modifier = Modifier.size(22.dp))
+            IconBadge(Icons.Outlined.Visibility, colors.watch)
             Column {
                 Text(title, style = MaterialTheme.typography.titleMedium, color = colors.watch)
                 Spacer(Modifier.height(4.dp))
@@ -203,6 +206,6 @@ fun StatRow(label: String, value: String, modifier: Modifier = Modifier, valueCo
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = PulseTheme.colors.textMuted)
-        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = valueColor)
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = valueColor)
     }
 }

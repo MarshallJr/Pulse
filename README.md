@@ -18,8 +18,22 @@ Pulse signale des écarts statistiques, jamais des diagnostics. Ce n'est pas un 
 - **Journal** : alcool, café tardif, sport, « patraque », médicament, note libre, en un tap.
 - **Réglages** : clé Personal API (chiffrée avec Tink + Android Keystore), notifications matin/soir/signaux,
   sensibilité, besoin de sommeil, thème.
-- **Synchro** : WorkManager toutes les 30 min, plus serrée le matin ; re-téléchargement glissant des 4 derniers jours ;
-  rattrapage de 42 jours au premier lancement ; réponses brutes conservées pour pouvoir tout re-convertir.
+- **Synchro économe** : voir ci-dessous.
+
+## Requêtes Garmin
+
+Garmin ne publie pas de quota pour la Personal API (des 429 sont observés vers une cinquantaine de requêtes par jour).
+Pulse reste sous **40 requêtes par jour**, jeton compris :
+
+- endpoints par plage (sommeil, résumés quotidiens, VFC, Body Battery) : un appel couvre jusqu'à 28 jours ;
+- une journée récupérée après midi le lendemain est stable et n'est plus jamais redemandée ;
+- priorités : sommeil et résumé du jour d'abord, VFC et Body Battery s'il reste 8 appels,
+  détail des nuits incomplètes (3 max par synchro) s'il en reste 16 ;
+- après un 429 : aucune relance, pause jusqu'au lendemain 1 h 30 (ou `Retry-After`), progression conservée ;
+- jeton d'accès gardé 24 h, chiffré ; compteur du jour visible dans Réglages.
+
+Le premier lancement coûte environ 9 requêtes pour 42 jours d'historique, puis 10 à 20 par jour.
+Les seuils sont dans `core/data/.../FetchPlanner.kt` et `RequestBudget.kt`.
 
 ## Architecture
 
@@ -53,7 +67,7 @@ Pour confirmer ce que ta montre renvoie vraiment :
 python3 -m venv .venv && source .venv/bin/activate
 python -m pip install garmin-connect-personal-api-python
 export GARMIN_PERSONAL_API_KEY='ta-clé'
-python tools/spike/capture.py --days 30
+python tools/spike/capture.py --days 7
 ```
 
 Le script enregistre les réponses dans `tools/spike/data/` (ignoré par git) et liste les champs présents ou absents.

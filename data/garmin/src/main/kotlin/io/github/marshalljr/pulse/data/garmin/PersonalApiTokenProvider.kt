@@ -26,33 +26,42 @@ data class BearerToken(val value: String, val expiresAt: Instant)
 
 /**
  * Échange la clé Personal API contre un jeton d'accès (JWT valable 24 h, sans jeton de rafraîchissement).
- * Le jeton est gardé en mémoire et renouvelé une heure avant son expiration.
+ * Le jeton est conservé (mémoire + [tokenStore]) et renouvelé une heure avant son expiration :
+ * une synchro ne coûte donc pas un appel de jeton à chaque fois.
  */
 class PersonalApiTokenProvider(
     private val httpClient: OkHttpClient,
     private val config: GarminConfig,
     private val keyProvider: ApiKeyProvider,
+    private val tokenStore: TokenStore = TokenStore.inMemory(),
+    private val gate: RequestGate = RequestGate.NONE,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val mutex = Mutex()
     private var cached: BearerToken? = null
 
     suspend fun token(): BearerToken = mutex.withLock {
-        val current: BearerToken? = cached
+        val current: BearerToken? = cached ?: tokenStore.load()
         if (current != null && Duration.between(clock.instant(), current.expiresAt) > REFRESH_MARGIN) {
+            cached = current
             return current
         }
         val fresh: BearerToken = requestToken()
         cached = fresh
+        tokenStore.save(fresh)
         fresh
     }
 
     suspend fun invalidate() {
-        mutex.withLock { cached = null }
+        mutex.withLock {
+            cached = null
+            tokenStore.save(null)
+        }
     }
 
     private suspend fun requestToken(): BearerToken {
         val key: String = keyProvider.apiKey()?.trim()?.takeIf { it.isNotEmpty() } ?: throw MissingApiKeyException()
+        gate.beforeRequest("token")
         val request: Request = Request.Builder()
             .url(config.baseUrl.trimEnd('/') + TOKEN_PATH)
             .header("Accept", "*/*")
@@ -63,6 +72,8 @@ class PersonalApiTokenProvider(
             httpClient.newCall(request).execute().use { response ->
                 val body: String = response.body?.string().orEmpty()
                 when {
+                    response.code == 429 ->
+                        throw GarminRateLimitException(TOKEN_PATH, response.header("Retry-After")?.toLongOrNull())
                     response.code == 401 || response.code == 403 ->
                         throw GarminAuthException("Clé Garmin refusée (${response.code}) : elle a peut-être expiré ou été supprimée.")
                     !response.isSuccessful ->

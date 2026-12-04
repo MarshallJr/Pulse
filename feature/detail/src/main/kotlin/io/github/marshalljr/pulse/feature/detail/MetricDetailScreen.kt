@@ -16,9 +16,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,6 +32,7 @@ import io.github.marshalljr.pulse.core.designsystem.BaselineBandChart
 import io.github.marshalljr.pulse.core.designsystem.ChartPoint
 import io.github.marshalljr.pulse.core.designsystem.Eyebrow
 import io.github.marshalljr.pulse.core.designsystem.MetricUi
+import io.github.marshalljr.pulse.core.designsystem.PeriodSelector
 import io.github.marshalljr.pulse.core.designsystem.PulseCard
 import io.github.marshalljr.pulse.core.designsystem.PulseTheme
 import io.github.marshalljr.pulse.core.designsystem.SectionHeader
@@ -46,7 +44,7 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
-private val PERIODS: List<Pair<Int, String>> = listOf(7 to "7 jours", 30 to "30 jours", 90 to "90 jours")
+private val PERIODS: List<Pair<Int, String>> = listOf(7 to "7 j", 14 to "14 j", 30 to "30 j", 90 to "90 j")
 private val SHORT_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.FRANCE)
 
 @Composable
@@ -90,15 +88,7 @@ fun MetricDetailScreen(
             StatusChip(MetricUi.statusLabel(today), MetricUi.tone(today.status))
         }
         Spacer(Modifier.height(16.dp))
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            PERIODS.forEachIndexed { index, (days, label) ->
-                SegmentedButton(
-                    selected = period == days,
-                    onClick = { onSelectPeriod(days) },
-                    shape = SegmentedButtonDefaults.itemShape(index, PERIODS.size),
-                ) { Text(label) }
-            }
-        }
+        PeriodSelector(PERIODS, period, onSelectPeriod)
         Spacer(Modifier.height(12.dp))
         PulseCard {
             val baseline: Baseline? = detail.baseline

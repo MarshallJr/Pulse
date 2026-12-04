@@ -57,7 +57,7 @@ def keys_deep(payload: object, prefix: str = "") -> set[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--days", type=int, default=30)
+    parser.add_argument("--days", type=int, default=7, help="Garde une petite valeur : chaque jour coûte 4 requêtes")
     parser.add_argument("--pause", type=float, default=0.5, help="Pause entre deux requêtes (secondes)")
     args = parser.parse_args()
 
@@ -89,6 +89,9 @@ def main() -> int:
             day += dt.timedelta(days=1)
 
         for name, call in (
+            # Endpoints par plage utilisés en priorité par Pulse depuis la v0.2.
+            ("sleepSummaries", lambda: client.get_daily_sleep_summaries(start.isoformat(), end.isoformat())),
+            ("hrvSummaries", lambda: client.get_daily_hrv_summaries(start.isoformat(), end.isoformat())),
             ("dailySummaries", lambda: client.get_daily_summaries(start.isoformat(), end.isoformat())),
             ("dailyStress", lambda: client.get_daily_stress(start.isoformat(), end.isoformat())),
             ("bodyBattery", lambda: client.get_daily_body_battery(start.isoformat(), end.isoformat())),

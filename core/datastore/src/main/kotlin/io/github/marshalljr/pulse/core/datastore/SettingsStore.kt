@@ -24,6 +24,14 @@ import javax.inject.Singleton
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "pulse_settings")
 
+/** Consommation du jour de l'API Garmin. */
+data class ApiUsage(
+    val day: LocalDate?,
+    val used: Int,
+    /** Après un 429 : aucune requête avant cette heure. */
+    val blockedUntil: Instant?,
+)
+
 /** État interne de l'appli (rapports déjà envoyés, rattrapage d'historique…), distinct des réglages visibles. */
 data class AppState(
     val lastMorningReportDate: LocalDate?,
@@ -65,6 +73,28 @@ class SettingsStore @Inject constructor(
             mapperVersion = prefs[Keys.MAPPER_VERSION] ?: 0,
         )
     }
+
+    val apiUsage: Flow<ApiUsage> = store.data.map { prefs ->
+        ApiUsage(
+            day = prefs[Keys.API_DAY]?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+            used = prefs[Keys.API_USED] ?: 0,
+            blockedUntil = prefs[Keys.API_BLOCKED_UNTIL]?.let(Instant::ofEpochMilli),
+        )
+    }
+
+    suspend fun currentApiUsage(): ApiUsage = apiUsage.first()
+
+    suspend fun saveApiUsage(usage: ApiUsage) {
+        store.edit {
+            if (usage.day != null) it[Keys.API_DAY] = usage.day.toString() else it.remove(Keys.API_DAY)
+            it[Keys.API_USED] = usage.used
+            if (usage.blockedUntil != null) it[Keys.API_BLOCKED_UNTIL] = usage.blockedUntil.toEpochMilli() else it.remove(Keys.API_BLOCKED_UNTIL)
+        }
+    }
+
+    suspend fun saveAccessToken(token: String?, expiresAtMillis: Long) = secrets.saveToken(token, expiresAtMillis)
+
+    suspend fun accessToken(): Pair<String, Long>? = secrets.token()
 
     suspend fun current(): UserSettings = settings.first()
     suspend fun currentAppState(): AppState = appState.first()
@@ -148,5 +178,8 @@ class SettingsStore @Inject constructor(
         val LAST_SIGNAL_NOTIFICATION = longPreferencesKey("last_signal_notification")
         val BACKFILL_DONE = booleanPreferencesKey("backfill_done")
         val MAPPER_VERSION = intPreferencesKey("mapper_version")
+        val API_DAY = stringPreferencesKey("api_day")
+        val API_USED = intPreferencesKey("api_used")
+        val API_BLOCKED_UNTIL = longPreferencesKey("api_blocked_until")
     }
 }

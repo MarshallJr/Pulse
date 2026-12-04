@@ -35,4 +35,9 @@ data class SyncStatus(
     val lastError: String?,
     val nightDataUntil: LocalDate?,
     val needsReconnect: Boolean,
+    /** Requêtes Garmin envoyées aujourd'hui, sur [requestsCap]. */
+    val requestsToday: Int = 0,
+    val requestsCap: Int = 0,
+    /** Après une limite Garmin : aucune requête avant cette heure. */
+    val pausedUntil: Instant? = null,
 )

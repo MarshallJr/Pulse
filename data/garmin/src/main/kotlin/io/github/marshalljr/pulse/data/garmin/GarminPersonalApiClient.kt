@@ -22,8 +22,18 @@ class GarminPersonalApiClient(
     private val httpClient: OkHttpClient,
     private val config: GarminConfig,
     private val tokenProvider: PersonalApiTokenProvider,
+    private val gate: RequestGate = RequestGate.NONE,
     private val json: Json = DEFAULT_JSON,
 ) {
+    /** Résumés de sommeil sur une plage : un seul appel pour plusieurs nuits. */
+    suspend fun sleepSummaries(start: LocalDate, end: LocalDate): JsonElement? =
+        get("/sleep-service/sleep/dailySleepSummariesByDate", mapOf("startDate" to start.toString(), "endDate" to end.toString()))
+
+    /** Résumés de VFC sur une plage. */
+    suspend fun hrvSummaries(start: LocalDate, end: LocalDate): JsonElement? =
+        get("/hrv-service/hrv/daily/$start/$end")
+
+    /** Détail complet d'une nuit (SpO2, respiration, stress…), un appel par nuit : utilisé seulement en complément. */
     suspend fun dailySleep(date: LocalDate): JsonElement? =
         get("/sleep-service/sleep/dailySleep", mapOf("date" to date.toString()))
 
@@ -60,6 +70,7 @@ class GarminPersonalApiClient(
 
     private suspend fun execute(path: String, params: Map<String, String>): JsonElement? {
         val token: BearerToken = tokenProvider.token()
+        gate.beforeRequest(path)
         val url: HttpUrl = (config.baseUrl.trimEnd('/') + path).toHttpUrl().newBuilder().apply {
             params.forEach { (name, value) -> addQueryParameter(name, value) }
         }.build()

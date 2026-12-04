@@ -96,3 +96,12 @@ interface SyncStateDao {
     @Query("SELECT * FROM sync_state WHERE `key` = :key")
     fun observe(key: String): Flow<SyncStateEntity?>
 }
+
+@Dao
+interface FetchLogDao {
+    @Upsert
+    suspend fun upsertAll(entries: List<FetchLogEntity>)
+
+    @Query("SELECT * FROM fetch_log WHERE date >= :from")
+    suspend fun since(from: String): List<FetchLogEntity>
+}

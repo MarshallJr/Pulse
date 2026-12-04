@@ -5,6 +5,7 @@ import io.github.marshalljr.pulse.core.database.DailyMetricEntity
 import io.github.marshalljr.pulse.core.database.JournalEntryEntity
 import io.github.marshalljr.pulse.core.database.SignalEntity
 import io.github.marshalljr.pulse.core.database.SyncStateEntity
+import io.github.marshalljr.pulse.core.datastore.ApiUsage
 import io.github.marshalljr.pulse.core.model.JournalEntry
 import io.github.marshalljr.pulse.core.model.JournalType
 import io.github.marshalljr.pulse.core.model.Metric
@@ -84,12 +85,15 @@ internal object EntityMappers {
         notifiedAt = null,
     )
 
-    fun syncStatus(entity: SyncStateEntity?, nightDataUntil: LocalDate?): SyncStatus = SyncStatus(
+    fun syncStatus(entity: SyncStateEntity?, nightDataUntil: LocalDate?, usage: ApiUsage, today: LocalDate, now: Instant): SyncStatus = SyncStatus(
         lastSuccessAt = entity?.lastSuccessAt?.let(Instant::ofEpochMilli),
         lastAttemptAt = entity?.lastAttemptAt?.let(Instant::ofEpochMilli),
         lastError = entity?.lastError,
         nightDataUntil = nightDataUntil,
         needsReconnect = entity?.needsReconnect ?: false,
+        requestsToday = if (usage.day == today) usage.used else 0,
+        requestsCap = RequestBudget.DAILY_CAP,
+        pausedUntil = usage.blockedUntil?.takeIf { now.isBefore(it) },
     )
 
     private fun reasonsJson(reasons: List<SignalReason>): String = json.encodeToString(
