@@ -69,18 +69,30 @@ class SettingsStore @Inject constructor(
     suspend fun current(): UserSettings = settings.first()
     suspend fun currentAppState(): AppState = appState.first()
 
-    suspend fun setSensitivity(value: Sensitivity) = store.edit { it[Keys.SENSITIVITY] = value.name }
-    suspend fun setMorningReport(enabled: Boolean, time: LocalTime) = store.edit {
-        it[Keys.MORNING_ENABLED] = enabled
-        it[Keys.MORNING_TIME] = time.toSecondOfDay() / 60
+    suspend fun setSensitivity(value: Sensitivity) {
+        store.edit { it[Keys.SENSITIVITY] = value.name }
     }
-    suspend fun setEveningReport(enabled: Boolean, time: LocalTime) = store.edit {
-        it[Keys.EVENING_ENABLED] = enabled
-        it[Keys.EVENING_TIME] = time.toSecondOfDay() / 60
+    suspend fun setMorningReport(enabled: Boolean, time: LocalTime) {
+        store.edit {
+            it[Keys.MORNING_ENABLED] = enabled
+            it[Keys.MORNING_TIME] = time.toSecondOfDay() / 60
+        }
     }
-    suspend fun setSignalNotifications(enabled: Boolean) = store.edit { it[Keys.SIGNALS_ENABLED] = enabled }
-    suspend fun setSleepNeed(minutes: Int) = store.edit { it[Keys.SLEEP_NEED] = minutes.coerceIn(300, 600) }
-    suspend fun setThemeMode(mode: ThemeMode) = store.edit { it[Keys.THEME] = mode.name }
+    suspend fun setEveningReport(enabled: Boolean, time: LocalTime) {
+        store.edit {
+            it[Keys.EVENING_ENABLED] = enabled
+            it[Keys.EVENING_TIME] = time.toSecondOfDay() / 60
+        }
+    }
+    suspend fun setSignalNotifications(enabled: Boolean) {
+        store.edit { it[Keys.SIGNALS_ENABLED] = enabled }
+    }
+    suspend fun setSleepNeed(minutes: Int) {
+        store.edit { it[Keys.SLEEP_NEED] = minutes.coerceIn(300, 600) }
+    }
+    suspend fun setThemeMode(mode: ThemeMode) {
+        store.edit { it[Keys.THEME] = mode.name }
+    }
 
     /** Enregistre la clé chiffrée (Tink + Android Keystore) et sa date d'expiration choisie sur Garmin Connect. */
     suspend fun saveApiKey(apiKey: String, expiresOn: LocalDate?) {
@@ -101,11 +113,21 @@ class SettingsStore @Inject constructor(
 
     suspend fun apiKey(): String? = secrets.apiKey()
 
-    suspend fun markMorningReportSent(date: LocalDate) = store.edit { it[Keys.LAST_MORNING] = date.toString() }
-    suspend fun markEveningReportSent(date: LocalDate) = store.edit { it[Keys.LAST_EVENING] = date.toString() }
-    suspend fun markSignalNotified(at: Instant) = store.edit { it[Keys.LAST_SIGNAL_NOTIFICATION] = at.toEpochMilli() }
-    suspend fun markBackfillDone() = store.edit { it[Keys.BACKFILL_DONE] = true }
-    suspend fun setMapperVersion(version: Int) = store.edit { it[Keys.MAPPER_VERSION] = version }
+    suspend fun markMorningReportSent(date: LocalDate) {
+        store.edit { it[Keys.LAST_MORNING] = date.toString() }
+    }
+    suspend fun markEveningReportSent(date: LocalDate) {
+        store.edit { it[Keys.LAST_EVENING] = date.toString() }
+    }
+    suspend fun markSignalNotified(at: Instant) {
+        store.edit { it[Keys.LAST_SIGNAL_NOTIFICATION] = at.toEpochMilli() }
+    }
+    suspend fun markBackfillDone() {
+        store.edit { it[Keys.BACKFILL_DONE] = true }
+    }
+    suspend fun setMapperVersion(version: Int) {
+        store.edit { it[Keys.MAPPER_VERSION] = version }
+    }
 
     private fun timeOf(minutes: Int): LocalTime = LocalTime.of((minutes / 60).coerceIn(0, 23), minutes % 60)
 
