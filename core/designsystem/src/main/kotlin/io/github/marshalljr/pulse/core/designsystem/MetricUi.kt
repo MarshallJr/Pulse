@@ -15,12 +15,17 @@ import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import io.github.marshalljr.pulse.core.analytics.Baseline
 import io.github.marshalljr.pulse.core.analytics.Formatters
 import io.github.marshalljr.pulse.core.analytics.MetricAssessment
 import io.github.marshalljr.pulse.core.analytics.MetricStatus
 import io.github.marshalljr.pulse.core.analytics.RecoveryLabel
 import io.github.marshalljr.pulse.core.model.Concern
 import io.github.marshalljr.pulse.core.model.Metric
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.roundToInt
 
 /** Correspondance entre statuts métier et éléments d'interface. */
 object MetricUi {
@@ -119,6 +124,49 @@ object MetricUi {
             delta == null -> "Base en cours de calcul"
             else -> "${Formatters.delta(assessment.metric, delta)} vs ta base"
         }
+    }
+}
+
+private val AXIS_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.FRANCE)
+private val TITLE_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE d MMM", Locale.FRANCE)
+
+/** Formats des graphiques interactifs (axes, curseur, infobulle). */
+object ChartFormats {
+    private fun dates(from: LocalDate): Pair<(Int) -> String, (Int) -> String> =
+        { index: Int -> from.plusDays(index.toLong()).format(AXIS_DATE) } to
+            { index: Int -> from.plusDays(index.toLong()).format(TITLE_DATE).replaceFirstChar { it.titlecase(Locale.FRANCE) } }
+
+    /** Indicateur : valeur, écart à la médiane de la base et position par rapport à la plage habituelle. */
+    fun metric(metric: Metric, from: LocalDate, baseline: Baseline?): ChartFormat {
+        val (axis, title) = dates(from)
+        return ChartFormat(
+            axisValue = { Formatters.value(metric, it) },
+            dateLabel = axis,
+            dateTitle = title,
+            tooltip = { point ->
+                buildList {
+                    add(Formatters.valueWithUnit(metric, point.value))
+                    if (baseline != null) {
+                        add("${Formatters.delta(metric, point.value - baseline.median)} vs ta base (${Formatters.value(metric, baseline.median)})")
+                        if (point.outsideBand) add("Hors de ta plage habituelle")
+                    }
+                }
+            },
+        )
+    }
+
+    /** Score de récupération : 70 = une nuit dans ta moyenne. */
+    fun score(from: LocalDate): ChartFormat {
+        val (axis, title) = dates(from)
+        return ChartFormat(
+            axisValue = { Formatters.number(it, 0) },
+            dateLabel = axis,
+            dateTitle = title,
+            tooltip = { point ->
+                val score: Int = point.value.roundToInt()
+                listOf("$score/100 · ${RecoveryLabel.of(score).label}")
+            },
+        )
     }
 }
 
