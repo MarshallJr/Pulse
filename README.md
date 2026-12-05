@@ -76,4 +76,6 @@ les réponses déjà stockées seront re-converties au prochain lancement.
 
 ## Versions
 
-Une release GitHub est publiée à chaque tag `v*` (workflow `release.yml`), avec l'APK signé par la clé de debug.
+Pour publier une version : augmenter `versionName` (et `versionCode`) dans `app/build.gradle.kts`, puis merger sur `main`.
+Le workflow `release.yml` crée alors le tag `v<version>` et la release GitHub avec l'APK (signé par la clé de debug).
+Un merge qui ne change pas la version ne publie rien.
