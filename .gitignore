@@ -16,3 +16,4 @@ build/
 # Données Garmin réelles et clé : jamais versionnées
 tools/spike/data/
 *.key
+__pycache__/
