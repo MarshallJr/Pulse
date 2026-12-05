@@ -39,6 +39,7 @@ import io.github.marshalljr.pulse.core.data.HealthRepository
 import io.github.marshalljr.pulse.core.data.TrendSeries
 import io.github.marshalljr.pulse.core.data.TrendsData
 import io.github.marshalljr.pulse.core.data.WeekTrends
+import io.github.marshalljr.pulse.core.designsystem.ChartFormats
 import io.github.marshalljr.pulse.core.designsystem.ChartPoint
 import io.github.marshalljr.pulse.core.designsystem.Direction
 import io.github.marshalljr.pulse.core.designsystem.Eyebrow
@@ -108,7 +109,7 @@ fun TrendsScreen(trends: TrendsData?, period: Int, onSelect: (Int) -> Unit, onOp
         PeriodSelector(PERIODS, period, onSelect)
         if (trends == null) return@Column
         Text(
-            "Du ${trends.from.format(RANGE)} au ${trends.to.format(RANGE)} · comparé à ta propre base",
+            "Du ${trends.from.format(RANGE)} au ${trends.to.format(RANGE)} · comparé à ta propre base. Touche ou fais glisser une courbe pour lire les valeurs.",
             style = MaterialTheme.typography.bodySmall,
             color = colors.textMuted,
         )
@@ -139,6 +140,7 @@ private fun ScoreTrend(trends: TrendsData) {
         unit = "/100",
         points = chartPoints(series, trends.from),
         totalDays = trends.days,
+        format = ChartFormats.score(trends.from),
         deltaText = average?.let { "${Formatters.number(it, 0)} en moyenne" },
         deltaDirection = delta?.let { Direction.of(it, 0.5) } ?: Direction.FLAT,
         deltaGoodWhenUp = true,
@@ -158,6 +160,7 @@ private fun MetricTrend(series: TrendSeries, trends: TrendsData, onOpenMetric: (
         unit = MetricUi.unit(metric),
         points = chartPoints(series, trends.from),
         totalDays = trends.days,
+        format = ChartFormats.metric(metric, trends.from, series.baseline),
         deltaText = delta?.let { "${Formatters.delta(metric, it)} vs base" },
         deltaDirection = delta?.let { Direction.of(it, 0.05) } ?: Direction.FLAT,
         deltaGoodWhenUp = MetricUi.goodWhenUp(metric),

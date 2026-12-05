@@ -29,6 +29,7 @@ import io.github.marshalljr.pulse.core.analytics.Formatters
 import io.github.marshalljr.pulse.core.analytics.MetricAssessment
 import io.github.marshalljr.pulse.core.data.MetricDetail
 import io.github.marshalljr.pulse.core.designsystem.BaselineBandChart
+import io.github.marshalljr.pulse.core.designsystem.ChartFormats
 import io.github.marshalljr.pulse.core.designsystem.ChartPoint
 import io.github.marshalljr.pulse.core.designsystem.Eyebrow
 import io.github.marshalljr.pulse.core.designsystem.MetricUi
@@ -40,12 +41,9 @@ import io.github.marshalljr.pulse.core.designsystem.StatRow
 import io.github.marshalljr.pulse.core.designsystem.StatusChip
 import io.github.marshalljr.pulse.core.model.Metric
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
-import java.util.Locale
 
 private val PERIODS: List<Pair<Int, String>> = listOf(7 to "7 j", 14 to "14 j", 30 to "30 j", 90 to "90 j")
-private val SHORT_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.FRANCE)
 
 @Composable
 fun MetricDetailRoute(onBack: () -> Unit, viewModel: MetricDetailViewModel = hiltViewModel()) {
@@ -112,9 +110,14 @@ fun MetricDetailScreen(
                 totalDays = period,
                 bandLow = baseline?.usualLow,
                 bandHigh = baseline?.usualHigh,
-                firstLabel = start.format(SHORT_DATE),
-                lastLabel = LocalDate.now().format(SHORT_DATE),
                 description = "Évolution de ${metric.label} sur $period jours avec ta plage habituelle",
+                format = ChartFormats.metric(metric, start, baseline),
+            )
+            Text(
+                "Touche ou fais glisser la courbe pour lire la valeur de chaque jour.",
+                style = MaterialTheme.typography.bodySmall,
+                color = PulseTheme.colors.textMuted,
+                modifier = Modifier.padding(top = 4.dp),
             )
         }
         SectionHeader("Ce que tu peux retenir")
