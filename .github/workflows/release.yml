@@ -48,13 +48,33 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         if: steps.version.outputs.exists == 'false'
 
+      # Même clé pour toutes les releases : Android peut alors mettre l'appli à jour sans la désinstaller.
+      - name: Clé de signature
+        if: steps.version.outputs.exists == 'false'
+        env:
+          PULSE_KEYSTORE_BASE64: ${{ secrets.PULSE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$PULSE_KEYSTORE_BASE64" ]; then
+            echo "::error::Secret PULSE_KEYSTORE_BASE64 manquant : sans la clé stable, l'APK ne pourrait pas mettre à jour l'appli installée."
+            exit 1
+          fi
+          echo "$PULSE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/pulse-release.jks"
+          echo "PULSE_KEYSTORE_PATH=$RUNNER_TEMP/pulse-release.jks" >> "$GITHUB_ENV"
+
       - name: Tests et APK
         if: steps.version.outputs.exists == 'false'
+        env:
+          PULSE_KEYSTORE_PASSWORD: ${{ secrets.PULSE_KEYSTORE_PASSWORD }}
+          PULSE_KEY_ALIAS: ${{ secrets.PULSE_KEY_ALIAS }}
+          PULSE_KEY_PASSWORD: ${{ secrets.PULSE_KEY_PASSWORD }}
         run: ./gradlew --no-daemon test assembleRelease
 
-      - name: Renommer l'APK
+      - name: Renommer l'APK et vérifier la signature
         if: steps.version.outputs.exists == 'false'
-        run: cp app/build/outputs/apk/release/app-release.apk "Pulse-${{ steps.version.outputs.tag }}.apk"
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk "Pulse-${{ steps.version.outputs.tag }}.apk"
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs "Pulse-${{ steps.version.outputs.tag }}.apk" | grep -i "SHA-256"
 
       - uses: softprops/action-gh-release@v2
         if: steps.version.outputs.exists == 'false'

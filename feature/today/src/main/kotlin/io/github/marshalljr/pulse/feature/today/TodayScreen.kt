@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.NightsStay
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.Watch
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -92,6 +93,24 @@ fun TodayScreen(
             item { Header(state, overview, onRefresh, onOpenSettings) }
             if (overview == null) return@LazyColumn
             state.message?.let { message -> item { MessageCard(message, onDismissMessage) } }
+            state.availableUpdate?.let { version ->
+                item {
+                    PulseCard(onClick = onOpenSettings, border = PulseTheme.colors.violet.copy(alpha = 0.5f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconBadge(Icons.Outlined.SystemUpdate, PulseTheme.colors.violet)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Pulse $version est disponible", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Mise à jour en deux taps depuis les réglages, sans perdre tes données.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PulseTheme.colors.textMuted,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             if (!overview.settings.apiKeyConfigured) {
                 item {

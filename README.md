@@ -74,8 +74,18 @@ Le script enregistre les réponses dans `tools/spike/data/` (ignoré par git) et
 Si un champ manque ou porte un autre nom, ajuste `GarminMapper.kt` et incrémente `GarminMapper.VERSION` :
 les réponses déjà stockées seront re-converties au prochain lancement.
 
-## Versions
+## Versions et mises à jour
 
 Pour publier une version : augmenter `versionName` (et `versionCode`) dans `app/build.gradle.kts`, puis merger sur `main`.
-Le workflow `release.yml` crée alors le tag `v<version>` et la release GitHub avec l'APK (signé par la clé de debug).
-Un merge qui ne change pas la version ne publie rien.
+Le workflow `release.yml` crée alors le tag `v<version>` et la release GitHub avec l'APK. Un merge sans changement de version ne publie rien.
+
+Les releases sont signées avec **une clé stable**, fournie par quatre secrets GitHub (`PULSE_KEYSTORE_BASE64`,
+`PULSE_KEYSTORE_PASSWORD`, `PULSE_KEY_ALIAS`, `PULSE_KEY_PASSWORD`). Sans eux, le workflow refuse de publier :
+un APK signé avec une autre clé ne pourrait pas mettre à jour l'appli installée.
+
+L'appli vérifie la dernière release (au plus une fois par jour en arrière-plan, et à l'ouverture), notifie une nouvelle
+version et l'installe depuis Réglages > Mises à jour. Les données sont conservées : même identifiant, même clé,
+migrations Room explicites (jamais de migration destructive).
+
+Les APK de test des PR s'installent à côté, sous le nom « Pulse (test) » (`io.github.marshalljr.pulse.debug`),
+sans jamais toucher à l'appli principale.

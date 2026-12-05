@@ -3,7 +3,12 @@ package io.github.marshalljr.pulse.feature.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import android.content.Intent
+import io.github.marshalljr.pulse.core.data.AppUpdate
 import io.github.marshalljr.pulse.core.data.HealthRepository
+import io.github.marshalljr.pulse.core.data.UpdateRepository
+import io.github.marshalljr.pulse.core.data.UpdateState
+import java.io.File
 import io.github.marshalljr.pulse.core.data.SyncMessages
 import io.github.marshalljr.pulse.core.data.SyncOutcome
 import io.github.marshalljr.pulse.core.data.SyncRepository
@@ -29,8 +34,24 @@ class SettingsViewModel @Inject constructor(
     private val settingsStore: SettingsStore,
     private val syncRepository: SyncRepository,
     healthRepository: HealthRepository,
+    private val updateRepository: UpdateRepository,
     private val clock: Clock,
 ) : ViewModel() {
+
+    val updateState: StateFlow<UpdateState> = updateRepository.state
+    val installedVersion: String = updateRepository.installedVersion
+
+    fun checkUpdates() {
+        viewModelScope.launch { updateRepository.check() }
+    }
+
+    fun downloadUpdate(update: AppUpdate) {
+        viewModelScope.launch { updateRepository.download(update) }
+    }
+
+    fun canInstall(): Boolean = updateRepository.canInstall()
+    fun allowInstallIntent(): Intent = updateRepository.allowInstallIntent()
+    fun installIntent(apk: File): Intent = updateRepository.installIntent(apk)
 
     val settings: StateFlow<UserSettings> = settingsStore.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserSettings())
