@@ -7,6 +7,12 @@ plugins {
     alias(libs.plugins.pulse.android.hilt)
 }
 
+/**
+ * Clé de signature stable des releases, fournie par la CI (secrets GitHub) :
+ * une même clé pour toutes les versions, sinon Android refuse la mise à jour par-dessus l'appli installée.
+ */
+val releaseKeystore: File? = System.getenv("PULSE_KEYSTORE_PATH")?.let(::file)?.takeIf { it.exists() }
+
 android {
     namespace = "io.github.marshalljr.pulse"
     compileSdk = 36
@@ -15,16 +21,39 @@ android {
         applicationId = "io.github.marshalljr.pulse"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
+        manifestPlaceholders["appLabel"] = "Pulse"
+    }
+
+    signingConfigs {
+        create("release") {
+            if (releaseKeystore != null) {
+                storeFile = releaseKeystore
+                storePassword = System.getenv("PULSE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("PULSE_KEY_ALIAS")
+                keyPassword = System.getenv("PULSE_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Appli personnelle : l'APK de release est signé avec la clé de debug pour pouvoir l'installer directement.
-            signingConfig = signingConfigs.getByName("debug")
+            // Hors CI (pas de clé fournie), on signe avec la clé de debug locale pour pouvoir tester ;
+            // le workflow de release refuse de publier sans la clé stable.
+            signingConfig = if (releaseKeystore != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
+        debug {
+            // Les APK de test (PR) s'installent à côté de l'appli, sans jamais toucher à ses données.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+            manifestPlaceholders["appLabel"] = "Pulse (test)"
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     compileOptions {

@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -30,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +49,7 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.marshalljr.pulse.core.analytics.Formatters
+import io.github.marshalljr.pulse.core.data.UpdateState
 import io.github.marshalljr.pulse.core.designsystem.Eyebrow
 import io.github.marshalljr.pulse.core.designsystem.PrimaryButton
 import io.github.marshalljr.pulse.core.designsystem.PulseCard
@@ -76,7 +79,9 @@ fun SettingsRoute(viewModel: SettingsViewModel = hiltViewModel()) {
     val sync: SyncStatus? by viewModel.syncStatus.collectAsStateWithLifecycle()
     val syncing: Boolean by viewModel.isSyncing.collectAsStateWithLifecycle()
     val message: String? by viewModel.message.collectAsStateWithLifecycle()
-    SettingsScreen(settings, sync, syncing, message, viewModel)
+    val update: UpdateState by viewModel.updateState.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { if (update is UpdateState.Unknown) viewModel.checkUpdates() }
+    SettingsScreen(settings, sync, syncing, message, update, viewModel)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -86,6 +91,7 @@ private fun SettingsScreen(
     sync: SyncStatus?,
     syncing: Boolean,
     message: String?,
+    update: UpdateState,
     actions: SettingsViewModel,
 ) {
     Column(
@@ -96,6 +102,9 @@ private fun SettingsScreen(
     ) {
         Eyebrow("Personnalisation")
         Text("Réglages", style = MaterialTheme.typography.headlineMedium)
+
+        SectionHeader("Mises à jour")
+        UpdateCard(update, actions)
 
         SectionHeader("Connexion Garmin")
         GarminCard(settings, sync, syncing, message, actions)
@@ -350,5 +359,97 @@ private fun ToggleRow(
             title = { Text(title) },
             text = { TimeInput(state = state) },
         )
+    }
+}
+
+/** Mise à jour depuis la release GitHub : vérifier, télécharger, puis confier l'APK à l'installeur Android. */
+@Composable
+private fun UpdateCard(state: UpdateState, actions: SettingsViewModel) {
+    val context = LocalContext.current
+    val colors = PulseTheme.colors
+    PulseCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Pulse ${actions.installedVersion}", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    when (state) {
+                        UpdateState.Unknown, UpdateState.Checking -> "Recherche d'une nouvelle version…"
+                        UpdateState.UpToDate -> "Tu as la dernière version."
+                        is UpdateState.Available -> "La version ${state.update.version} est disponible."
+                        is UpdateState.Downloading -> "Téléchargement de la ${state.update.version}…"
+                        is UpdateState.ReadyToInstall -> "Version ${state.update.version} prête à installer."
+                        is UpdateState.Failed -> state.message
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted,
+                )
+            }
+            when (state) {
+                UpdateState.UpToDate -> StatusChip("À jour", StatusTone.GOOD)
+                is UpdateState.Available, is UpdateState.ReadyToInstall -> StatusChip("Nouvelle version", StatusTone.WATCH)
+                else -> Unit
+            }
+        }
+        when (state) {
+            is UpdateState.Available -> {
+                state.update.notes?.let { notes ->
+                    Text(
+                        notes.lines().filter { it.isNotBlank() }.take(4).joinToString("\n"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                PrimaryButton(
+                    "Télécharger la ${state.update.version} (${state.update.apkSizeBytes / 1_000_000} Mo)",
+                    onClick = { actions.downloadUpdate(state.update) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            is UpdateState.Downloading -> {
+                Spacer(Modifier.height(12.dp))
+                LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
+            }
+            is UpdateState.ReadyToInstall -> {
+                Spacer(Modifier.height(12.dp))
+                if (actions.canInstall()) {
+                    PrimaryButton(
+                        "Installer la mise à jour",
+                        onClick = { context.startActivity(actions.installIntent(state.apk)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Text(
+                        "Android demande une fois d'autoriser Pulse à installer des mises à jour. Active l'option, reviens ici, puis installe.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    PrimaryButton(
+                        "Autoriser Pulse à installer",
+                        onClick = { context.startActivity(actions.allowInstallIntent()) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryButton(
+                        "J'ai autorisé : installer",
+                        onClick = { if (actions.canInstall()) context.startActivity(actions.installIntent(state.apk)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Text(
+                    "Tes données, ta clé Garmin et tes réglages sont conservés.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            UpdateState.UpToDate, is UpdateState.Failed -> {
+                Spacer(Modifier.height(8.dp))
+                SecondaryButton("Vérifier maintenant", onClick = actions::checkUpdates)
+            }
+            else -> Unit
+        }
     }
 }

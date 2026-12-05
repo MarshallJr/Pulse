@@ -8,6 +8,8 @@ import io.github.marshalljr.pulse.core.data.DayOverview
 import io.github.marshalljr.pulse.core.data.HealthRepository
 import io.github.marshalljr.pulse.core.data.SyncMessages
 import io.github.marshalljr.pulse.core.data.SyncRepository
+import io.github.marshalljr.pulse.core.data.UpdateRepository
+import io.github.marshalljr.pulse.core.data.UpdateState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +26,7 @@ data class TodayUiState(
     val isRefreshing: Boolean = false,
     val message: String? = null,
     val now: LocalTime = LocalTime.NOON,
+    val availableUpdate: String? = null,
 ) {
     val showEveningReport: Boolean get() = !now.isBefore(EVENING_SWITCH)
     val greeting: String get() = if (now.isBefore(LocalTime.of(5, 0)) || !now.isBefore(LocalTime.of(18, 0))) "Bonsoir" else "Bonjour"
@@ -37,15 +40,36 @@ data class TodayUiState(
 class TodayViewModel @Inject constructor(
     healthRepository: HealthRepository,
     private val syncRepository: SyncRepository,
+    private val updateRepository: UpdateRepository,
     private val clock: Clock,
 ) : ViewModel() {
 
     private val refreshing = MutableStateFlow(false)
     private val message = MutableStateFlow<String?>(null)
 
-    val state: StateFlow<TodayUiState> = combine(healthRepository.observeOverview(), refreshing, message) { overview, isRefreshing, msg ->
-        TodayUiState(overview = overview, isRefreshing = isRefreshing, message = msg, now = LocalTime.now(clock))
+    val state: StateFlow<TodayUiState> = combine(
+        healthRepository.observeOverview(),
+        refreshing,
+        message,
+        updateRepository.state,
+    ) { overview, isRefreshing, msg, update ->
+        TodayUiState(
+            overview = overview,
+            isRefreshing = isRefreshing,
+            message = msg,
+            now = LocalTime.now(clock),
+            availableUpdate = when (update) {
+                is UpdateState.Available -> update.update.version
+                is UpdateState.ReadyToInstall -> update.update.version
+                else -> null
+            },
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TodayUiState())
+
+    init {
+        // Une requête GitHub à l'ouverture, indépendante du budget Garmin.
+        viewModelScope.launch { if (updateRepository.state.value is UpdateState.Unknown) updateRepository.check() }
+    }
 
     fun refresh() {
         if (refreshing.value) return

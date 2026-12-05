@@ -30,6 +30,7 @@ class PulseNotifier @Inject constructor(
                 NotificationChannel(CHANNEL_SIGNALS, "Signaux inhabituels", NotificationManager.IMPORTANCE_DEFAULT).apply {
                     description = "Plusieurs indicateurs hors de tes habitudes sur plusieurs nuits"
                 },
+                NotificationChannel(CHANNEL_UPDATES, "Mises à jour de Pulse", NotificationManager.IMPORTANCE_LOW),
             ),
         )
     }
@@ -39,6 +40,13 @@ class PulseNotifier @Inject constructor(
     fun evening(title: String, text: String) = notify(ID_EVENING, CHANNEL_EVENING, title, text)
 
     fun signal(title: String, text: String) = notify(ID_SIGNAL, CHANNEL_SIGNALS, title, text)
+
+    fun update(version: String) = notify(
+        ID_UPDATE,
+        CHANNEL_UPDATES,
+        "Pulse $version est disponible",
+        "Ouvre Réglages > Mises à jour pour l'installer. Tes données sont conservées.",
+    )
 
     private fun notify(id: Int, channel: String, title: String, text: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -67,8 +75,10 @@ class PulseNotifier @Inject constructor(
         const val CHANNEL_MORNING = "morning"
         const val CHANNEL_EVENING = "evening"
         const val CHANNEL_SIGNALS = "signals"
+        const val CHANNEL_UPDATES = "updates"
         const val ID_MORNING = 1
         const val ID_EVENING = 2
         const val ID_SIGNAL = 3
+        const val ID_UPDATE = 4
     }
 }

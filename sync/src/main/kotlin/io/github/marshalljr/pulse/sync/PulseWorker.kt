@@ -19,6 +19,7 @@ import io.github.marshalljr.pulse.core.data.HealthRepository
 import io.github.marshalljr.pulse.core.data.SignalRepository
 import io.github.marshalljr.pulse.core.data.SyncOutcome
 import io.github.marshalljr.pulse.core.data.SyncRepository
+import io.github.marshalljr.pulse.core.data.UpdateRepository
 import io.github.marshalljr.pulse.core.datastore.AppState
 import io.github.marshalljr.pulse.core.datastore.SettingsStore
 import io.github.marshalljr.pulse.core.model.Signal
@@ -44,12 +45,16 @@ class PulseWorker @AssistedInject constructor(
     private val signalRepository: SignalRepository,
     private val settingsStore: SettingsStore,
     private val notifier: PulseNotifier,
+    private val updateRepository: UpdateRepository,
     private val clock: Clock,
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
         val settings: UserSettings = settingsStore.current()
-        if (!settings.apiKeyConfigured) return Result.success()
+        if (!settings.apiKeyConfigured) {
+            updateRepository.checkDailyForNotification()?.let { notifier.update(it.version) }
+            return Result.success()
+        }
 
         val now: LocalDateTime = LocalDateTime.now(clock)
         // Le planificateur de SyncRepository décide seul quoi demander : souvent zéro requête.
@@ -67,6 +72,8 @@ class PulseWorker @AssistedInject constructor(
         openedSignal?.let { notifySignalIfAllowed(it, settings, appState) }
         maybeSendMorning(now, overview, settings, appState)
         maybeSendEvening(now, overview, settings, appState)
+        // Une requête GitHub par jour au plus, indépendante du budget Garmin.
+        updateRepository.checkDailyForNotification()?.let { notifier.update(it.version) }
         return Result.success()
     }
 
